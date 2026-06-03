@@ -63,6 +63,11 @@ pub struct LoadedRoute {
 
     /// Audit injection mode implied by the managed credential configuration.
     pub managed_injection_mode: Option<NetworkAuditInjectionMode>,
+
+    /// The workload's own SPIFFE ID when this route authenticates to the
+    /// upstream with a SPIFFE X.509-SVID. Public identifier only — no key
+    /// material — recorded in audit events. `None` for non-SPIFFE routes.
+    pub spiffe_id: Option<String>,
 }
 
 impl std::fmt::Debug for LoadedRoute {
@@ -79,11 +84,16 @@ impl std::fmt::Debug for LoadedRoute {
             )
             .field("managed_auth_mechanism", &self.managed_auth_mechanism)
             .field("managed_injection_mode", &self.managed_injection_mode)
+            .field("spiffe_id", &self.spiffe_id)
             .finish()
     }
 }
 
 fn auth_mechanism_for_route(route: &RouteConfig) -> Option<NetworkAuditAuthMechanism> {
+    if route.spiffe.as_ref().is_some_and(|s| s.x509_svid.is_some()) {
+        return Some(NetworkAuditAuthMechanism::SpiffeMtls);
+    }
+
     if route.oauth2.is_some() {
         return Some(NetworkAuditAuthMechanism::PhantomHeader);
     }
@@ -107,6 +117,10 @@ fn auth_mechanism_for_route(route: &RouteConfig) -> Option<NetworkAuditAuthMecha
 }
 
 fn injection_mode_for_route(route: &RouteConfig) -> Option<NetworkAuditInjectionMode> {
+    if route.spiffe.as_ref().is_some_and(|s| s.x509_svid.is_some()) {
+        return Some(NetworkAuditInjectionMode::SpiffeX509Svid);
+    }
+
     if route.oauth2.is_some() {
         return Some(NetworkAuditInjectionMode::OAuth2);
     }
@@ -155,7 +169,38 @@ impl RouteStore {
             let endpoint_rules = CompiledEndpointRules::compile(&route.endpoint_rules)
                 .map_err(|e| ProxyError::Config(format!("route '{}': {}", normalized_prefix, e)))?;
 
-            let tls_connector = if route.tls_ca.is_some()
+            let spiffe_x509 = route.spiffe.as_ref().and_then(|s| s.x509_svid.as_ref());
+
+            // A SPIFFE X.509-SVID and a static client certificate both set the
+            // upstream client identity; configuring both is contradictory.
+            if spiffe_x509.is_some()
+                && (route.tls_client_cert.is_some() || route.tls_client_key.is_some())
+            {
+                return Err(ProxyError::Config(format!(
+                    "route '{normalized_prefix}': spiffe.x509_svid cannot be combined with \
+                     tls_client_cert/tls_client_key (both set the upstream client identity)"
+                )));
+            }
+            // SPIFFE mTLS authenticates the transport; in-request credential
+            // injection (credential_key / oauth2) is a separate mechanism with
+            // different audit semantics. Keep them mutually exclusive so a
+            // route's auth shape is unambiguous.
+            if spiffe_x509.is_some() && (route.credential_key.is_some() || route.oauth2.is_some()) {
+                return Err(ProxyError::Config(format!(
+                    "route '{normalized_prefix}': spiffe.x509_svid cannot be combined with \
+                     credential_key or oauth2"
+                )));
+            }
+
+            let (tls_connector, spiffe_id) = if let Some(svid) = spiffe_x509 {
+                debug!(
+                    "Building SPIFFE X.509-SVID connector for route '{}'",
+                    normalized_prefix
+                );
+                let built = crate::spiffe::build_x509_svid_connector(svid)
+                    .map_err(|e| ProxyError::Config(format!("route '{normalized_prefix}': {e}")))?;
+                (Some(built.connector), Some(built.spiffe_id.to_string()))
+            } else if route.tls_ca.is_some()
                 || route.tls_client_cert.is_some()
                 || route.tls_client_key.is_some()
             {
@@ -165,28 +210,38 @@ impl RouteStore {
                     route.tls_ca.is_some(),
                     route.tls_client_cert.is_some(),
                 );
-                Some(build_tls_connector(
+                let connector = build_tls_connector(
                     &base_root_store,
                     route.tls_ca.as_deref(),
                     route.tls_client_cert.as_deref(),
                     route.tls_client_key.as_deref(),
-                )?)
+                )?;
+                (Some(connector), None)
             } else {
-                None
+                (None, None)
             };
 
             let upstream_host_port = extract_host_port(&route.upstream);
 
             // A route needs L7 visibility if it carries credentials to inject
             // (`credential_key` or `oauth2`) or if it enforces method/path
-            // rules. Routes without any of these are purely declarative —
-            // they exist to provide a `*_BASE_URL` env var or appear in
+            // rules. SPIFFE X.509-SVID routes also require interception: the
+            // proxy must originate the upstream TLS connection itself to present
+            // the SVID, so a transparent CONNECT tunnel will not do. Routes
+            // without any of these are purely declarative — they exist to
+            // provide a `*_BASE_URL` env var or appear in
             // `route_upstream_hosts()` — and CONNECT to those still gets
             // blocked with 403 (the "force SDK cooperation" path).
+            //
+            // SPIFFE is transport-level identity, not in-request credential
+            // injection, so it does NOT set `requires_managed_credential`
+            // (which gates phantom-token selection and the fail-closed
+            // missing-credential path).
             let requires_managed_credential =
                 route.credential_key.is_some() || route.oauth2.is_some();
-            let requires_intercept =
-                requires_managed_credential || !route.endpoint_rules.is_empty();
+            let requires_intercept = requires_managed_credential
+                || !route.endpoint_rules.is_empty()
+                || spiffe_x509.is_some();
             let managed_auth_mechanism = auth_mechanism_for_route(route);
             let managed_injection_mode = injection_mode_for_route(route);
 
@@ -201,6 +256,7 @@ impl RouteStore {
                     requires_managed_credential,
                     managed_auth_mechanism,
                     managed_injection_mode,
+                    spiffe_id,
                 },
             );
         }
@@ -558,6 +614,7 @@ mod tests {
             tls_client_cert: None,
             tls_client_key: None,
             oauth2: None,
+            spiffe: None,
         }];
 
         let store = RouteStore::load(&routes).unwrap();
@@ -597,6 +654,7 @@ mod tests {
             tls_client_cert: None,
             tls_client_key: None,
             oauth2: None,
+            spiffe: None,
         }];
 
         let store = RouteStore::load(&routes).unwrap();
@@ -623,6 +681,7 @@ mod tests {
             tls_client_cert: None,
             tls_client_key: None,
             oauth2: None,
+            spiffe: None,
         }];
 
         let store = RouteStore::load(&routes).unwrap();
@@ -650,6 +709,7 @@ mod tests {
                 tls_client_cert: None,
                 tls_client_key: None,
                 oauth2: None,
+                spiffe: None,
             },
             RouteConfig {
                 prefix: "anthropic".to_string(),
@@ -668,6 +728,7 @@ mod tests {
                 tls_client_cert: None,
                 tls_client_key: None,
                 oauth2: None,
+                spiffe: None,
             },
         ];
 
@@ -721,6 +782,7 @@ mod tests {
             requires_managed_credential: false,
             managed_auth_mechanism: None,
             managed_injection_mode: None,
+            spiffe_id: None,
         };
         let debug_output = format!("{:?}", route);
         assert!(debug_output.contains("api.openai.com"));
@@ -750,6 +812,7 @@ mod tests {
             tls_client_cert: None,
             tls_client_key: None,
             oauth2: None,
+            spiffe: None,
         }];
         let store = RouteStore::load(&routes).unwrap();
         let hit = store.lookup_by_upstream("api.openai.com:443").unwrap();
@@ -790,6 +853,7 @@ mod tests {
             tls_client_cert: None,
             tls_client_key: None,
             oauth2: None,
+            spiffe: None,
         }];
         let store = RouteStore::load(&routes).unwrap();
         let hit = store
@@ -820,6 +884,7 @@ mod tests {
             tls_client_cert: None,
             tls_client_key: None,
             oauth2: None,
+            spiffe: None,
         }];
         let store = RouteStore::load(&routes).unwrap();
         assert!(store.is_route_upstream("aliased.example.com:443"));
@@ -837,6 +902,7 @@ mod tests {
             requires_managed_credential: true,
             managed_auth_mechanism: Some(NetworkAuditAuthMechanism::PhantomHeader),
             managed_injection_mode: Some(NetworkAuditInjectionMode::Header),
+            spiffe_id: None,
         };
         assert!(managed.missing_managed_credential(false, false));
         assert!(!managed.missing_managed_credential(true, false));
@@ -851,6 +917,7 @@ mod tests {
             requires_managed_credential: false,
             managed_auth_mechanism: None,
             managed_injection_mode: None,
+            spiffe_id: None,
         };
         assert!(!l7_only.missing_managed_credential(false, false));
     }
@@ -874,6 +941,7 @@ mod tests {
             tls_client_cert: None,
             tls_client_key: None,
             oauth2: None,
+            spiffe: None,
         }];
         let store = RouteStore::load(&routes).unwrap();
         let hit = store.lookup_by_upstream("api.openai.com:443").unwrap();
@@ -906,6 +974,7 @@ mod tests {
                 tls_client_cert: None,
                 tls_client_key: None,
                 oauth2: None,
+                spiffe: None,
             },
             RouteConfig {
                 prefix: "github_org_b".to_string(),
@@ -927,6 +996,7 @@ mod tests {
                 tls_client_cert: None,
                 tls_client_key: None,
                 oauth2: None,
+                spiffe: None,
             },
         ];
         let store = RouteStore::load(&routes).unwrap();
@@ -980,6 +1050,7 @@ mod tests {
                 tls_client_cert: None,
                 tls_client_key: None,
                 oauth2: None,
+                spiffe: None,
             }
         }
 
@@ -1347,6 +1418,7 @@ h56ZLEEqHfVWFhJWIKRSabtxYPV/VJyMv+lo3L0QwSKsouHs3dtF1zVQ
             tls_client_cert: Some(cert_path.to_str().unwrap().to_string()),
             tls_client_key: Some(key_path.to_str().unwrap().to_string()),
             oauth2: None,
+            spiffe: None,
         }];
 
         let store = RouteStore::load(&routes).expect("should load mTLS route");

@@ -455,6 +455,7 @@ mod tests {
                 managed_credential_active: None,
                 injection_mode: None,
                 denial_category: None,
+                spiffe_id: None,
                 target: "example.com".to_string(),
                 port: Some(443),
                 method: Some("GET".to_string()),

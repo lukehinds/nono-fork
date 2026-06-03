@@ -298,6 +298,7 @@ where
                 denial_category: Some(
                     nono::undo::NetworkAuditDenialCategory::ManagedCredentialUnavailable,
                 ),
+                spiffe_id: rt.spiffe_id.as_deref(),
             },
             ctx.host,
             ctx.port,
@@ -404,27 +405,42 @@ where
         },
         tls_connector: connector,
     };
+    // SPIFFE X.509-SVID routes authenticate at the transport layer; surface the
+    // workload identity in audit records (public `spiffe://` id only, no key).
+    let spiffe_route_id: Option<&str> = route.and_then(|r| r.spiffe_id.as_deref());
     let audit_ctx = AuditCtx {
         log: ctx.audit_log,
         mode: audit::ProxyMode::ConnectIntercept,
         event_ctx: audit::EventContext {
             route_id: service,
-            auth_mechanism: cred.map(|c| match c.proxy_inject_mode {
-                InjectMode::Header | InjectMode::BasicAuth => {
-                    nono::undo::NetworkAuditAuthMechanism::PhantomHeader
-                }
-                InjectMode::UrlPath => nono::undo::NetworkAuditAuthMechanism::PhantomPath,
-                InjectMode::QueryParam => nono::undo::NetworkAuditAuthMechanism::PhantomQuery,
-            }),
-            auth_outcome: cred.map(|_| nono::undo::NetworkAuditAuthOutcome::Succeeded),
-            managed_credential_active: Some(cred.is_some() || oauth2_route.is_some()),
-            injection_mode: cred.map(|c| match c.inject_mode {
-                InjectMode::Header => nono::undo::NetworkAuditInjectionMode::Header,
-                InjectMode::UrlPath => nono::undo::NetworkAuditInjectionMode::UrlPath,
-                InjectMode::QueryParam => nono::undo::NetworkAuditInjectionMode::QueryParam,
-                InjectMode::BasicAuth => nono::undo::NetworkAuditInjectionMode::BasicAuth,
-            }),
+            auth_mechanism: cred
+                .map(|c| match c.proxy_inject_mode {
+                    InjectMode::Header | InjectMode::BasicAuth => {
+                        nono::undo::NetworkAuditAuthMechanism::PhantomHeader
+                    }
+                    InjectMode::UrlPath => nono::undo::NetworkAuditAuthMechanism::PhantomPath,
+                    InjectMode::QueryParam => nono::undo::NetworkAuditAuthMechanism::PhantomQuery,
+                })
+                .or_else(|| {
+                    spiffe_route_id.map(|_| nono::undo::NetworkAuditAuthMechanism::SpiffeMtls)
+                }),
+            auth_outcome: (cred.is_some() || spiffe_route_id.is_some())
+                .then_some(nono::undo::NetworkAuditAuthOutcome::Succeeded),
+            managed_credential_active: Some(
+                cred.is_some() || oauth2_route.is_some() || spiffe_route_id.is_some(),
+            ),
+            injection_mode: cred
+                .map(|c| match c.inject_mode {
+                    InjectMode::Header => nono::undo::NetworkAuditInjectionMode::Header,
+                    InjectMode::UrlPath => nono::undo::NetworkAuditInjectionMode::UrlPath,
+                    InjectMode::QueryParam => nono::undo::NetworkAuditInjectionMode::QueryParam,
+                    InjectMode::BasicAuth => nono::undo::NetworkAuditInjectionMode::BasicAuth,
+                })
+                .or_else(|| {
+                    spiffe_route_id.map(|_| nono::undo::NetworkAuditInjectionMode::SpiffeX509Svid)
+                }),
             denial_category: None,
+            spiffe_id: spiffe_route_id,
         },
         target: ctx.host,
         method: &method,
@@ -463,6 +479,7 @@ where
                 denial_category: Some(
                     nono::undo::NetworkAuditDenialCategory::UpstreamConnectFailed,
                 ),
+                spiffe_id: spiffe_route_id,
             },
             ctx.host,
             ctx.port,

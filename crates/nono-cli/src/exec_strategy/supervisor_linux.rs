@@ -987,6 +987,7 @@ fn record_network_audit_denial(
         managed_credential_active: None,
         injection_mode: None,
         denial_category: Some(nono::undo::NetworkAuditDenialCategory::HostDenied),
+        spiffe_id: None,
         target,
         port: if sockaddr.port == 0 {
             None

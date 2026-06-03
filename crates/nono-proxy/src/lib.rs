@@ -29,6 +29,7 @@ pub mod oauth2;
 pub mod reverse;
 pub mod route;
 pub mod server;
+pub mod spiffe;
 pub mod tls_intercept;
 pub mod token;
 

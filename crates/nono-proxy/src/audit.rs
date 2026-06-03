@@ -41,6 +41,8 @@ pub struct EventContext<'a> {
     pub managed_credential_active: Option<bool>,
     pub injection_mode: Option<NetworkAuditInjectionMode>,
     pub denial_category: Option<NetworkAuditDenialCategory>,
+    /// SPIFFE ID presented to the upstream for SPIFFE X.509-SVID routes.
+    pub spiffe_id: Option<&'a str>,
 }
 
 impl std::fmt::Display for ProxyMode {
@@ -161,6 +163,7 @@ pub fn log_allowed(
             managed_credential_active: ctx.managed_credential_active,
             injection_mode: ctx.injection_mode.clone(),
             denial_category: None,
+            spiffe_id: ctx.spiffe_id.map(str::to_string),
             target: host.to_string(),
             port: Some(port),
             method: Some(method.to_string()),
@@ -202,6 +205,7 @@ pub fn log_denied(
             managed_credential_active: ctx.managed_credential_active,
             injection_mode: ctx.injection_mode.clone(),
             denial_category: ctx.denial_category.clone(),
+            spiffe_id: ctx.spiffe_id.map(str::to_string),
             target: host.to_string(),
             port: Some(port),
             method: None,
@@ -248,6 +252,7 @@ pub fn log_l7_request(
             managed_credential_active: ctx.managed_credential_active,
             injection_mode: ctx.injection_mode.clone(),
             denial_category: None,
+            spiffe_id: ctx.spiffe_id.map(str::to_string),
             target: target.to_string(),
             port: None,
             method: Some(method.to_string()),

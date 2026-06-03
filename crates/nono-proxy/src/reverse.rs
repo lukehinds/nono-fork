@@ -144,9 +144,21 @@ pub async fn handle_reverse_proxy(
         injection_mode: Some(nono::undo::NetworkAuditInjectionMode::OAuth2),
         ..audit::EventContext::default()
     });
+    // SPIFFE X.509-SVID routes authenticate the transport with the workload's
+    // SVID; record the public `spiffe://` identity in audit events.
+    let spiffe_ctx = route.spiffe_id.as_deref().map(|id| audit::EventContext {
+        route_id: Some(&service),
+        auth_mechanism: Some(nono::undo::NetworkAuditAuthMechanism::SpiffeMtls),
+        auth_outcome: Some(nono::undo::NetworkAuditAuthOutcome::Succeeded),
+        managed_credential_active: Some(true),
+        injection_mode: Some(nono::undo::NetworkAuditInjectionMode::SpiffeX509Svid),
+        spiffe_id: Some(id),
+        ..audit::EventContext::default()
+    });
     let route_ctx = managed_ctx
         .clone()
         .or_else(|| oauth2_ctx.clone())
+        .or_else(|| spiffe_ctx.clone())
         .unwrap_or_else(|| audit::EventContext {
             route_id: Some(&service),
             managed_credential_active: Some(false),
@@ -168,6 +180,7 @@ pub async fn handle_reverse_proxy(
             denial_category: Some(
                 nono::undo::NetworkAuditDenialCategory::ManagedCredentialUnavailable,
             ),
+            spiffe_id: route.spiffe_id.as_deref(),
         };
         audit::log_denied(
             ctx.audit_log,
@@ -463,6 +476,7 @@ async fn handle_oauth2_credential(
             managed_credential_active: Some(true),
             injection_mode: Some(nono::undo::NetworkAuditInjectionMode::OAuth2),
             denial_category: Some(nono::undo::NetworkAuditDenialCategory::AuthenticationFailed),
+            spiffe_id: None,
         };
         audit::log_denied(
             ctx.audit_log,
@@ -585,6 +599,7 @@ async fn handle_oauth2_credential(
             managed_credential_active: Some(true),
             injection_mode: Some(nono::undo::NetworkAuditInjectionMode::OAuth2),
             denial_category: None,
+            spiffe_id: None,
         },
         target: service,
         method,
@@ -607,6 +622,7 @@ async fn handle_oauth2_credential(
                 denial_category: Some(
                     nono::undo::NetworkAuditDenialCategory::UpstreamConnectFailed,
                 ),
+                spiffe_id: None,
             },
             service,
             0,

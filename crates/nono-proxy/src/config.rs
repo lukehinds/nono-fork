@@ -9,6 +9,8 @@ use std::net::IpAddr;
 use std::path::PathBuf;
 use zeroize::Zeroizing;
 
+pub use crate::spiffe::{SpiffeRouteConfig, X509SvidConfig};
+
 /// Credential injection mode determining how credentials are inserted into requests.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -267,6 +269,17 @@ pub struct RouteConfig {
     /// Mutually exclusive with `credential_key` — use one or the other.
     #[serde(default)]
     pub oauth2: Option<OAuth2Config>,
+
+    /// Optional SPIFFE/SPIRE workload identity configuration.
+    ///
+    /// When `spiffe.x509_svid` is set, the proxy authenticates to the upstream
+    /// with the route's X.509-SVID (mTLS) and pins the upstream's SPIFFE ID.
+    /// The SVID private key never enters the sandbox. See [`crate::spiffe`].
+    ///
+    /// Mutually exclusive with the static `tls_client_cert`/`tls_client_key`
+    /// fields — both set the client identity for the upstream connection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spiffe: Option<crate::spiffe::SpiffeRouteConfig>,
 }
 
 /// Optional proxy-side overrides for credential injection shape.

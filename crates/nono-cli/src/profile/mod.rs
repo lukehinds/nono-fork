@@ -338,6 +338,14 @@ pub struct CustomCredentialDef {
     /// to the certificate in `tls_client_cert`.
     #[serde(default)]
     pub tls_client_key: Option<String>,
+
+    /// Optional SPIFFE/SPIRE workload identity for upstream authentication.
+    ///
+    /// When `spiffe.x509_svid` is set, the proxy authenticates to the upstream
+    /// with the route's X.509-SVID (mTLS) and pins the upstream's SPIFFE ID.
+    /// Mutually exclusive with `tls_client_cert`/`tls_client_key`.
+    #[serde(default)]
+    pub spiffe: Option<nono_proxy::config::SpiffeRouteConfig>,
 }
 
 fn default_inject_header() -> String {
@@ -444,6 +452,8 @@ fn validate_credential_key(context_name: &str, key: &str) -> Result<()> {
 ///   - `query_param`: query_param_name required, valid query param name
 ///   - `basic_auth`: no additional required fields
 fn validate_custom_credential(name: &str, cred: &CustomCredentialDef) -> Result<()> {
+    let has_spiffe = cred.spiffe.as_ref().is_some_and(|s| s.is_active());
+
     // Mutual exclusion: credential_key and auth cannot both be set
     if cred.credential_key.is_some() && cred.auth.is_some() {
         return Err(NonoError::ProfileParse(format!(
@@ -453,10 +463,31 @@ fn validate_custom_credential(name: &str, cred: &CustomCredentialDef) -> Result<
         )));
     }
 
-    // At least one of credential_key or auth must be set
-    if cred.credential_key.is_none() && cred.auth.is_none() {
+    // SPIFFE authenticates the transport with an X.509-SVID; it does not inject
+    // a request credential, so it cannot be combined with credential_key/auth.
+    if has_spiffe && (cred.credential_key.is_some() || cred.auth.is_some()) {
         return Err(NonoError::ProfileParse(format!(
-            "custom credential '{}' must have either 'credential_key' or 'auth' set",
+            "custom credential '{}' has 'spiffe' set together with 'credential_key' or 'auth'; \
+             these are mutually exclusive",
+            name
+        )));
+    }
+
+    // A SPIFFE X.509-SVID sets the upstream client identity, as do the static
+    // mTLS client cert/key fields; configuring both is contradictory.
+    if has_spiffe && (cred.tls_client_cert.is_some() || cred.tls_client_key.is_some()) {
+        return Err(NonoError::ProfileParse(format!(
+            "custom credential '{}' has 'spiffe' set together with \
+             'tls_client_cert'/'tls_client_key'; these are mutually exclusive",
+            name
+        )));
+    }
+
+    // At least one auth mechanism must be set: a managed request credential
+    // (credential_key / auth) or SPIFFE transport identity.
+    if cred.credential_key.is_none() && cred.auth.is_none() && !has_spiffe {
+        return Err(NonoError::ProfileParse(format!(
+            "custom credential '{}' must have 'credential_key', 'auth', or 'spiffe' set",
             name
         )));
     }
@@ -3861,6 +3892,7 @@ mod tests {
             tls_ca: None,
             tls_client_cert: None,
             tls_client_key: None,
+            spiffe: None,
         }
     }
 
@@ -3868,6 +3900,58 @@ mod tests {
     fn test_validate_custom_credential_valid() {
         let cred = header_cred_builder();
         assert!(validate_custom_credential("test", &cred).is_ok());
+    }
+
+    fn spiffe_cred_builder() -> CustomCredentialDef {
+        let mut cred = header_cred_builder();
+        cred.credential_key = None;
+        cred.credential_format = None;
+        cred.spiffe = Some(nono_proxy::config::SpiffeRouteConfig {
+            x509_svid: Some(nono_proxy::config::X509SvidConfig {
+                svid_cert: "/run/spire/svid.pem".to_string(),
+                svid_key: "/run/spire/svid.key".to_string(),
+                trust_bundle: "/run/spire/bundle.pem".to_string(),
+                authorized_upstream_ids: vec!["spiffe://example.org/upstream".to_string()],
+            }),
+        });
+        cred
+    }
+
+    #[test]
+    fn test_validate_custom_credential_spiffe_only_valid() {
+        // SPIFFE transport identity needs no credential_key/auth.
+        let cred = spiffe_cred_builder();
+        assert!(validate_custom_credential("internal", &cred).is_ok());
+    }
+
+    #[test]
+    fn test_validate_custom_credential_spiffe_with_credential_key_rejected() {
+        let mut cred = spiffe_cred_builder();
+        cred.credential_key = Some("api_key".to_string());
+        let err = validate_custom_credential("internal", &cred)
+            .expect_err("spiffe + credential_key must be rejected");
+        assert!(err.to_string().contains("mutually exclusive"));
+    }
+
+    #[test]
+    fn test_validate_custom_credential_spiffe_with_client_cert_rejected() {
+        let mut cred = spiffe_cred_builder();
+        cred.tls_client_cert = Some("/tmp/client.crt".to_string());
+        cred.tls_client_key = Some("/tmp/client.key".to_string());
+        let err = validate_custom_credential("internal", &cred)
+            .expect_err("spiffe + tls_client_cert must be rejected");
+        assert!(err.to_string().contains("mutually exclusive"));
+    }
+
+    #[test]
+    fn test_validate_custom_credential_none_of_the_mechanisms_rejected() {
+        let mut cred = header_cred_builder();
+        cred.credential_key = None;
+        cred.auth = None;
+        cred.spiffe = None;
+        let err = validate_custom_credential("test", &cred)
+            .expect_err("a route with no auth mechanism must be rejected");
+        assert!(err.to_string().contains("credential_key"));
     }
 
     #[test]
@@ -4025,6 +4109,7 @@ mod tests {
             tls_ca: None,
             tls_client_cert: None,
             tls_client_key: None,
+            spiffe: None,
         };
         assert!(validate_custom_credential("telegram", &cred).is_ok());
     }
@@ -4047,6 +4132,7 @@ mod tests {
             tls_ca: None,
             tls_client_cert: None,
             tls_client_key: None,
+            spiffe: None,
         };
         let result = validate_custom_credential("telegram", &cred);
         let err = result.expect_err("missing path_pattern should be rejected");
@@ -4071,6 +4157,7 @@ mod tests {
             tls_ca: None,
             tls_client_cert: None,
             tls_client_key: None,
+            spiffe: None,
         };
         let result = validate_custom_credential("telegram", &cred);
         let err = result.expect_err("pattern without {} should be rejected");
@@ -4095,6 +4182,7 @@ mod tests {
             tls_ca: None,
             tls_client_cert: None,
             tls_client_key: None,
+            spiffe: None,
         };
         assert!(validate_custom_credential("telegram", &cred).is_ok());
     }
@@ -4117,6 +4205,7 @@ mod tests {
             tls_ca: None,
             tls_client_cert: None,
             tls_client_key: None,
+            spiffe: None,
         };
         let result = validate_custom_credential("telegram", &cred);
         let err = result.expect_err("replacement without {} should be rejected");
@@ -4141,6 +4230,7 @@ mod tests {
             tls_ca: None,
             tls_client_cert: None,
             tls_client_key: None,
+            spiffe: None,
         };
         assert!(validate_custom_credential("google_maps", &cred).is_ok());
     }
@@ -4163,6 +4253,7 @@ mod tests {
             tls_ca: None,
             tls_client_cert: None,
             tls_client_key: None,
+            spiffe: None,
         };
         let result = validate_custom_credential("google_maps", &cred);
         let err = result.expect_err("missing query_param_name should be rejected");
@@ -4187,6 +4278,7 @@ mod tests {
             tls_ca: None,
             tls_client_cert: None,
             tls_client_key: None,
+            spiffe: None,
         };
         let result = validate_custom_credential("google_maps", &cred);
         let err = result.expect_err("empty query_param_name should be rejected");
@@ -4211,6 +4303,7 @@ mod tests {
             tls_ca: None,
             tls_client_cert: None,
             tls_client_key: None,
+            spiffe: None,
         };
         // BasicAuth mode doesn't require additional fields
         // Credential value is expected to be "username:password" format
@@ -4412,6 +4505,7 @@ mod tests {
             tls_ca: None,
             tls_client_cert: None,
             tls_client_key: None,
+            spiffe: None,
         }
     }
 
@@ -4437,7 +4531,7 @@ mod tests {
         cred.auth = None;
         let result = validate_custom_credential("test", &cred);
         let err = result.expect_err("neither auth nor credential_key should be rejected");
-        assert!(err.to_string().contains("must have either"));
+        assert!(err.to_string().contains("must have"));
     }
 
     #[test]
@@ -4972,6 +5066,7 @@ mod tests {
                 tls_ca: None,
                 tls_client_cert: None,
                 tls_client_key: None,
+                spiffe: None,
             },
         );
 
@@ -4994,6 +5089,7 @@ mod tests {
                 tls_ca: None,
                 tls_client_cert: None,
                 tls_client_key: None,
+                spiffe: None,
             },
         );
 
@@ -5134,6 +5230,7 @@ mod tests {
                 tls_ca: None,
                 tls_client_cert: None,
                 tls_client_key: None,
+                spiffe: None,
             },
         );
 
@@ -5156,6 +5253,7 @@ mod tests {
                 tls_ca: None,
                 tls_client_cert: None,
                 tls_client_key: None,
+                spiffe: None,
             },
         );
 
@@ -6621,6 +6719,7 @@ mod tests {
             tls_ca: None,
             tls_client_cert: None,
             tls_client_key: None,
+            spiffe: None,
         };
         assert!(
             validate_custom_credential("example", &cred).is_ok(),
@@ -6646,6 +6745,7 @@ mod tests {
             tls_ca: None,
             tls_client_cert: None,
             tls_client_key: None,
+            spiffe: None,
         };
         let result = validate_custom_credential("example", &cred);
         let err = result.expect_err("file:// URI without env_var should be rejected");
@@ -6674,6 +6774,7 @@ mod tests {
             tls_ca: None,
             tls_client_cert: None,
             tls_client_key: None,
+            spiffe: None,
         };
         let result = validate_custom_credential("example", &cred);
         let err = result.expect_err("file:// URI with relative path should be rejected");
@@ -6702,6 +6803,7 @@ mod tests {
             tls_ca: None,
             tls_client_cert: None,
             tls_client_key: None,
+            spiffe: None,
         };
         let result = validate_custom_credential("example", &cred);
         assert!(
@@ -6762,6 +6864,7 @@ mod tests {
             tls_ca: None,
             tls_client_cert: None,
             tls_client_key: None,
+            spiffe: None,
         };
         assert!(validate_custom_credential("example", &cred).is_ok());
     }
@@ -6784,6 +6887,7 @@ mod tests {
             tls_ca: None,
             tls_client_cert: None,
             tls_client_key: None,
+            spiffe: None,
         };
         let result = validate_custom_credential("example", &cred);
         assert!(result.is_err(), "env://LD_PRELOAD should be rejected");

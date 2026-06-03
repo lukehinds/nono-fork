@@ -208,6 +208,8 @@ pub enum NetworkAuditAuthMechanism {
     PhantomPath,
     /// Phantom token carried in a query parameter
     PhantomQuery,
+    /// Mutual TLS using a SPIFFE X.509-SVID presented to the upstream
+    SpiffeMtls,
 }
 
 /// Outcome of proxy-side authentication or phantom-token validation.
@@ -229,6 +231,8 @@ pub enum NetworkAuditInjectionMode {
     QueryParam,
     BasicAuth,
     OAuth2,
+    /// Transport-level identity via a SPIFFE X.509-SVID (no in-request injection).
+    SpiffeX509Svid,
 }
 
 /// Structured category for denied proxy events.
@@ -274,6 +278,12 @@ pub struct NetworkAuditEvent {
     /// Structured denial category when the request was denied.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub denial_category: Option<NetworkAuditDenialCategory>,
+    /// SPIFFE ID of the workload identity the proxy presented to the upstream,
+    /// when the route used a SPIFFE X.509-SVID. Carries no key material — only
+    /// the public `spiffe://` identifier — so it is safe to persist in audit
+    /// records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spiffe_id: Option<String>,
     /// Hostname or logical service target (for reverse proxy events)
     pub target: String,
     /// Port when available (CONNECT/external), otherwise None

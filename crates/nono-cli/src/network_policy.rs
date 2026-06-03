@@ -257,6 +257,7 @@ pub fn resolve_credentials(
                     })
                     .transpose()?,
                 oauth2,
+                spiffe: cred.spiffe.clone(),
             });
         } else if let Some(cred) = policy.credentials.get(name) {
             // Validate env_var against dangerous variable blocklist
@@ -288,6 +289,7 @@ pub fn resolve_credentials(
                 tls_client_cert: None,
                 tls_client_key: None,
                 oauth2: None,
+                spiffe: None,
             });
         }
         // We already validated existence above, so this else branch won't be hit
@@ -414,6 +416,7 @@ pub fn partition_allow_domain(
                         tls_client_cert: None,
                         tls_client_key: None,
                         oauth2: None,
+                        spiffe: None,
                     });
                 }
             }
@@ -567,6 +570,7 @@ mod tests {
                 tls_ca: None,
                 tls_client_cert: None,
                 tls_client_key: None,
+                spiffe: None,
             },
         );
 
@@ -577,6 +581,58 @@ mod tests {
         assert_eq!(
             routes[0].credential_key,
             Some("telegram_bot_token".to_string())
+        );
+    }
+
+    #[test]
+    fn test_resolve_credentials_propagates_spiffe() {
+        use crate::profile::CustomCredentialDef;
+
+        let json = embedded_network_policy_json();
+        let policy = load_network_policy(json).unwrap();
+
+        let mut custom = HashMap::new();
+        custom.insert(
+            "internal_api".to_string(),
+            CustomCredentialDef {
+                upstream: "https://internal-api.svc".to_string(),
+                credential_key: None,
+                auth: None,
+                inject_mode: InjectMode::Header,
+                inject_header: "Authorization".to_string(),
+                credential_format: None,
+                path_pattern: None,
+                path_replacement: None,
+                query_param_name: None,
+                proxy: None,
+                env_var: None,
+                endpoint_rules: vec![],
+                tls_ca: None,
+                tls_client_cert: None,
+                tls_client_key: None,
+                spiffe: Some(nono_proxy::config::SpiffeRouteConfig {
+                    x509_svid: Some(nono_proxy::config::X509SvidConfig {
+                        svid_cert: "/run/spire/svid.pem".to_string(),
+                        svid_key: "/run/spire/svid.key".to_string(),
+                        trust_bundle: "/run/spire/bundle.pem".to_string(),
+                        authorized_upstream_ids: vec![
+                            "spiffe://example.org/internal-api".to_string(),
+                        ],
+                    }),
+                }),
+            },
+        );
+
+        let routes = resolve_credentials(&policy, &["internal_api".to_string()], &custom).unwrap();
+        assert_eq!(routes.len(), 1);
+        let spiffe = routes[0]
+            .spiffe
+            .as_ref()
+            .and_then(|s| s.x509_svid.as_ref())
+            .expect("spiffe x509 config should propagate to the route");
+        assert_eq!(
+            spiffe.authorized_upstream_ids,
+            vec!["spiffe://example.org/internal-api".to_string()]
         );
     }
 
@@ -607,6 +663,7 @@ mod tests {
                 tls_ca: None,
                 tls_client_cert: None,
                 tls_client_key: None,
+                spiffe: None,
             },
         );
 
@@ -643,6 +700,7 @@ mod tests {
                 tls_ca: None,
                 tls_client_cert: None,
                 tls_client_key: None,
+                spiffe: None,
             },
         );
 
@@ -689,6 +747,7 @@ mod tests {
                 tls_ca: None,
                 tls_client_cert: None,
                 tls_client_key: None,
+                spiffe: None,
             },
         );
 
@@ -775,6 +834,7 @@ mod tests {
                 tls_ca: None,
                 tls_client_cert: None,
                 tls_client_key: None,
+                spiffe: None,
             },
         );
 
@@ -808,6 +868,7 @@ mod tests {
                 tls_ca: None,
                 tls_client_cert: None,
                 tls_client_key: None,
+                spiffe: None,
             },
         );
 
@@ -841,6 +902,7 @@ mod tests {
                 tls_ca: None,
                 tls_client_cert: None,
                 tls_client_key: None,
+                spiffe: None,
             },
         );
 
@@ -879,6 +941,7 @@ mod tests {
                 tls_ca: None,
                 tls_client_cert: None,
                 tls_client_key: None,
+                spiffe: None,
             },
         );
 
@@ -1011,6 +1074,7 @@ mod tests {
                 tls_ca: None,
                 tls_client_cert: None,
                 tls_client_key: None,
+                spiffe: None,
             },
         );
 
@@ -1099,6 +1163,7 @@ mod tests {
                 tls_ca: None,
                 tls_client_cert: None,
                 tls_client_key: None,
+                spiffe: None,
             },
         );
 
@@ -1147,6 +1212,7 @@ mod tests {
                 tls_ca: None,
                 tls_client_cert: None,
                 tls_client_key: None,
+                spiffe: None,
             },
         );
 
