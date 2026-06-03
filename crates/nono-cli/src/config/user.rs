@@ -333,7 +333,10 @@ pub fn load_user_config() -> Result<Option<UserConfig>> {
 /// Get the path to user config file
 pub fn user_config_path() -> Result<PathBuf> {
     let config_dir = super::user_config_dir().ok_or_else(|| {
-        NonoError::ConfigParse("Could not determine user config directory".to_string())
+        NonoError::ConfigParse(
+            "Could not determine user config directory (check that HOME or XDG_CONFIG_HOME is set)"
+                .to_string(),
+        )
     })?;
 
     Ok(config_dir.join(USER_CONFIG_FILE))
@@ -342,7 +345,10 @@ pub fn user_config_path() -> Result<PathBuf> {
 /// Get the path to user profiles directory
 pub fn user_profiles_dir() -> Result<PathBuf> {
     let config_dir = super::user_config_dir().ok_or_else(|| {
-        NonoError::ConfigParse("Could not determine user config directory".to_string())
+        NonoError::ConfigParse(
+            "Could not determine user config directory (check that HOME or XDG_CONFIG_HOME is set)"
+                .to_string(),
+        )
     })?;
 
     Ok(config_dir.join("profiles"))
@@ -351,7 +357,10 @@ pub fn user_profiles_dir() -> Result<PathBuf> {
 /// Get the path to user trusted keys directory
 pub fn user_trusted_keys_dir() -> Result<PathBuf> {
     let config_dir = super::user_config_dir().ok_or_else(|| {
-        NonoError::ConfigParse("Could not determine user config directory".to_string())
+        NonoError::ConfigParse(
+            "Could not determine user config directory (check that HOME or XDG_CONFIG_HOME is set)"
+                .to_string(),
+        )
     })?;
 
     Ok(config_dir.join("trusted-keys"))

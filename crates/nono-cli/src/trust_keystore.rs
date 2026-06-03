@@ -68,8 +68,8 @@ impl TrustKeyRef {
             Ok(Self::File(PathBuf::from(path_str)))
         } else {
             Err(NonoError::ConfigParse(format!(
-                "unrecognized key reference scheme: {uri} \
-                 (expected keystore://<name> or file:///path)"
+                "unrecognized key reference '{uri}'; expected keystore://<name> \
+                 (e.g. keystore://default) or file:///path (e.g. file:///home/you/key.pem)"
             )))
         }
     }

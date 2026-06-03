@@ -721,7 +721,7 @@ fn run_sign_policy(args: TrustSignPolicyArgs) -> Result<()> {
             if !default_path.exists() {
                 return Err(nono::NonoError::TrustSigning {
                     path: default_path.display().to_string(),
-                    reason: "trust-policy.json not found in current directory".to_string(),
+                    reason: "trust-policy.json not found in current directory. Run 'nono trust init' to create one, use --file <path> to point at another location, or --user for the user-level policy.".to_string(),
                 });
             }
             default_path

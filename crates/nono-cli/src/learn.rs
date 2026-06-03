@@ -507,7 +507,12 @@ fn run_fs_usage_and_nettop(
     let cmd_name = resolved_path
         .file_name()
         .and_then(|n| n.to_str())
-        .ok_or_else(|| NonoError::LearnError("Invalid command name".to_string()))?;
+        .ok_or_else(|| {
+            NonoError::LearnError(format!(
+                "Invalid command name: could not determine an executable name from '{}'",
+                resolved_path.display()
+            ))
+        })?;
 
     // Validate cmd_name: must be a simple process name (alphanumeric, hyphens,
     // underscores, dots). Reject wildcards or shell metacharacters to prevent

@@ -190,7 +190,10 @@ fn load_or_create_state() -> Option<UpdateCheckState> {
 /// Persist state to the state file
 fn save_state(state: &UpdateCheckState) -> Result<()> {
     let path = state_file_path().ok_or_else(|| {
-        nono::NonoError::ConfigParse("Could not determine state directory".to_string())
+        nono::NonoError::ConfigParse(
+            "Could not determine state directory (check that HOME or XDG_STATE_HOME is set)"
+                .to_string(),
+        )
     })?;
 
     if let Some(parent) = path.parent() {

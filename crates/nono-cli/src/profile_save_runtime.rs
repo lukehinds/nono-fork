@@ -406,7 +406,11 @@ fn prompt_profile_name(suggested: Option<&str>) -> Result<Option<String>> {
         if !profile::is_valid_profile_name(candidate) {
             prompt_println(&format!(
                 "{}",
-                "Invalid profile name. Use only letters, numbers, and hyphens.".red()
+                format!(
+                    "Invalid profile name '{}'. Use only letters, numbers, and hyphens.",
+                    candidate
+                )
+                .red()
             ));
             continue;
         }
@@ -593,7 +597,10 @@ pub(crate) fn would_shadow_existing_profile(profile_name: &str) -> bool {
 
 pub(crate) fn write_profile(prepared: &PreparedProfileSave) -> Result<()> {
     let profiles_dir = prepared.profile_path.parent().ok_or_else(|| {
-        NonoError::LearnError("Failed to determine profiles directory".to_string())
+        NonoError::LearnError(format!(
+            "Failed to determine profiles directory from profile path '{}'",
+            prepared.profile_path.display()
+        ))
     })?;
     std::fs::create_dir_all(profiles_dir).map_err(|e| {
         NonoError::LearnError(format!(
