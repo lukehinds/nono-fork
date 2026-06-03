@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "name": "claude-yolo",
+  "version": "0.1.0",
+  "description": "Run Claude Code with --dangerously-skip-permissions, safely. Kernel-enforced workdir + network allowlist, bundled sandbox skill and diagnostics hooks.",
+  "license": "Apache-2.0",
+  "platforms": ["macos", "linux"],
+  "min_nono_version": "0.43.0",
+  "artifacts": [
+    { "type": "profile", "path": "policy.json", "install_as": "claude-yolo" },
+    { "type": "plugin", "path": ".claude-plugin/plugin.json" },
+    { "type": "plugin", "path": "hooks/hooks.json" },
+    { "type": "plugin", "path": "bin/nono-hook.sh" },
+    { "type": "plugin", "path": "bin/nono-hook-bash.sh" },
+    { "type": "plugin", "path": "skills/nono-sandbox/SKILL.md" },
+    { "type": "instruction", "path": "CLAUDE.md", "placement": "project" }
+  ]
+}

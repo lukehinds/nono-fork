@@ -1,0 +1,9 @@
+{
+  "name": "claude-yolo",
+  "version": "0.1.0",
+  "description": "nono sandbox awareness for Claude Code: skill + diagnostics hooks so the agent understands kernel-enforced boundaries.",
+  "author": "acme-corp",
+  "license": "Apache-2.0",
+  "hooks": "./hooks/hooks.json",
+  "skills": ["./skills/nono-sandbox/SKILL.md"]
+}

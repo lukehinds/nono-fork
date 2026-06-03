@@ -1,0 +1,52 @@
+{
+  // claude-yolo: the whole point of the webinar.
+  //
+  // Claude Code ships its own sandbox with an intentional escape hatch
+  // (dangerouslyDisableSandbox). When you run Claude under nono, the kernel
+  // is the boundary -- so you can hand Claude --dangerously-skip-permissions
+  // and *still* be safe, because nothing it does can escape this profile.
+  //
+  // This profile is intentionally small: it inherits everything Claude Code
+  // needs from the official base pack, then tightens the network down to an
+  // allowlist and keeps the API key out of the process entirely.
+  "extends": "claude-code",
+  "meta": {
+    "name": "claude-yolo",
+    "version": "0.1.0",
+    "description": "Claude Code, skip-permissions, kernel-bounded. Workdir-only writes, network allowlist, proxy-injected credentials."
+  },
+
+  // Full read+write to the project you launch in. nono prompts to confirm
+  // CWD sharing unless you pass --allow-cwd.
+  "workdir": { "access": "readwrite" },
+
+  "groups": {
+    // Inherited from claude-code already, listed here for the demo so the
+    // audience can see what the agent is allowed to reach.
+    "include": ["node_runtime", "git_config", "unlink_protection"]
+  },
+
+  "filesystem": {
+    // PATH entries our toolchain needs for LSP / linters to spawn.
+    "read": ["$HOME/.local/bin", "$HOME/.config/acme"],
+    // Belt and braces: no container breakout even though deny_credentials
+    // already covers most of the sensitive surface.
+    "deny": ["/var/run/docker.sock"]
+  },
+
+  "network": {
+    // Host-level filtering through nono's local proxy. Cloud metadata
+    // endpoints (169.254.169.254 etc.) are hard-denied by nono regardless.
+    "network_profile": "claude-code",
+    "allow_domain": [
+      "registry.npmjs.org",
+      "github.com",
+      "api.github.com",
+      "objects.githubusercontent.com"
+    ],
+    // The Anthropic key never enters the sandbox. The proxy injects it on
+    // the way out; the agent process can't read it. This is what makes
+    // "skip permissions" actually safe.
+    "credentials": ["anthropic"]
+  }
+}

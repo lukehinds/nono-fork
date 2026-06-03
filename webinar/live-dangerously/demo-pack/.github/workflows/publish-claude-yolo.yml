@@ -1,0 +1,69 @@
+# Trusted publishing for the acme-corp/claude-yolo pack.
+#
+# This workflow is fully self-contained (inlined, not a reusable workflow) so
+# that the OIDC identity GitHub mints reports THIS file's path. The registry's
+# trusted-publisher entry is pinned to exactly:
+#
+#   Repository : acme-corp/nono-policies
+#   Workflow   : .github/workflows/publish-claude-yolo.yml
+#   Ref pattern: refs/tags/claude-yolo-v*
+#
+# Push a tag like `claude-yolo-v0.1.0` to publish. The *version* the registry
+# records comes from package.json, not the tag name -- bump it and commit
+# before tagging.
+name: Publish claude-yolo pack
+
+on:
+  push:
+    tags:
+      - "claude-yolo-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write   # REQUIRED: lets GitHub mint the OIDC token for keyless signing
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version from package.json
+        id: version
+        run: |
+          set -euo pipefail
+          VERSION=$(jq -r '.version' claude-yolo/package.json)
+          if [ -z "$VERSION" ] || [ "$VERSION" = "null" ]; then
+            echo "ERROR: claude-yolo/package.json is missing a 'version' field"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Build files list from package.json
+        id: files
+        run: |
+          set -euo pipefail
+          {
+            echo "package.json"
+            [ -f "claude-yolo/README.md" ] && echo "README.md"
+            jq -r '.artifacts[].path' "claude-yolo/package.json"
+          } | sort -u > /tmp/files.txt
+          {
+            echo "files<<EOF"
+            cat /tmp/files.txt
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      # agent-sign signs each file with `nono trust sign --keyless`, exchanges
+      # the GitHub OIDC token for a short-lived registry upload token, and
+      # uploads the artifacts plus their .bundle sidecars.
+      - uses: always-further/agent-sign@<pinned-sha>
+        with:
+          publish: "true"
+          package-name: claude-yolo
+          package-namespace: acme-corp
+          package-version: ${{ steps.version.outputs.version }}
+          package-path: claude-yolo
+          registry-url: https://registry.nono.sh/api/v1
+          files: ${{ steps.files.outputs.files }}
