@@ -285,6 +285,26 @@ pub enum Commands {
 ")]
     Trust(TrustArgs),
 
+    /// Manage API credentials in the system keystore
+    #[command(subcommand_help_heading = "COMMANDS", disable_help_subcommand = true)]
+    #[command(help_template = "\
+{about}
+
+\x1b[1mUSAGE\x1b[0m
+  nono credential <command>
+
+{all-args}
+{after-help}")]
+    #[command(after_help = "\x1b[1mEXAMPLES\x1b[0m
+  nono credential set openai                   # Securely store a key (no echo), then:
+  nono run --credential openai -- claude       #   inject it via the proxy
+  nono credential list                         # Show known services and their status
+  nono credential list --profile my-agent      # Include a profile's custom credentials
+  nono credential check openai                 # Verify the credential loads
+  nono credential rm openai                    # Remove a stored credential
+")]
+    Credential(CredentialArgs),
+
     /// List running sandboxed sessions
     #[command(help_template = "\
 {about}
@@ -2334,6 +2354,106 @@ pub struct PruneArgs {
     /// Keep only the N most recent sessions
     #[arg(long, value_name = "N")]
     pub keep: Option<usize>,
+}
+
+// ---------------------------------------------------------------------------
+// Credential command args
+// ---------------------------------------------------------------------------
+
+#[derive(Parser, Debug)]
+#[command(disable_help_flag = true)]
+pub struct CredentialArgs {
+    #[command(subcommand)]
+    pub command: CredentialCommands,
+
+    /// Print help
+    #[arg(long, short = 'h', action = clap::ArgAction::Help, help_heading = "OPTIONS")]
+    pub help: Option<bool>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum CredentialCommands {
+    /// Store a credential in the system keystore (prompts securely, no echo)
+    Set(CredentialSetArgs),
+    /// List known services and whether a credential is available
+    List(CredentialListArgs),
+    /// Remove a credential from the system keystore
+    Rm(CredentialRmArgs),
+    /// Check whether a service's credential can be loaded
+    Check(CredentialCheckArgs),
+}
+
+#[derive(Parser, Debug)]
+#[command(disable_help_flag = true)]
+pub struct CredentialSetArgs {
+    /// Service name (e.g. "openai") or a keystore account name
+    pub service: String,
+
+    /// Override the keystore account name to store under
+    #[arg(long, value_name = "NAME")]
+    pub account: Option<String>,
+
+    /// Profile to resolve custom-credential service names from
+    #[arg(long, short = 'p', value_name = "NAME_OR_PATH")]
+    pub profile: Option<String>,
+
+    /// Print help
+    #[arg(long, short = 'h', action = clap::ArgAction::Help, help_heading = "OPTIONS")]
+    pub help: Option<bool>,
+}
+
+#[derive(Parser, Debug)]
+#[command(disable_help_flag = true)]
+pub struct CredentialListArgs {
+    /// Profile whose custom credentials should also be listed
+    #[arg(long, short = 'p', value_name = "NAME_OR_PATH")]
+    pub profile: Option<String>,
+
+    /// Output as JSON
+    #[arg(long)]
+    pub json: bool,
+
+    /// Print help
+    #[arg(long, short = 'h', action = clap::ArgAction::Help, help_heading = "OPTIONS")]
+    pub help: Option<bool>,
+}
+
+#[derive(Parser, Debug)]
+#[command(disable_help_flag = true)]
+pub struct CredentialRmArgs {
+    /// Service name (e.g. "openai") or a keystore account name
+    pub service: String,
+
+    /// Override the keystore account name to remove
+    #[arg(long, value_name = "NAME")]
+    pub account: Option<String>,
+
+    /// Profile to resolve custom-credential service names from
+    #[arg(long, short = 'p', value_name = "NAME_OR_PATH")]
+    pub profile: Option<String>,
+
+    /// Skip the confirmation prompt
+    #[arg(long, short = 'y')]
+    pub yes: bool,
+
+    /// Print help
+    #[arg(long, short = 'h', action = clap::ArgAction::Help, help_heading = "OPTIONS")]
+    pub help: Option<bool>,
+}
+
+#[derive(Parser, Debug)]
+#[command(disable_help_flag = true)]
+pub struct CredentialCheckArgs {
+    /// Service name (e.g. "openai") or a keystore account name
+    pub service: String,
+
+    /// Profile to resolve custom-credential service names from
+    #[arg(long, short = 'p', value_name = "NAME_OR_PATH")]
+    pub profile: Option<String>,
+
+    /// Print help
+    #[arg(long, short = 'h', action = clap::ArgAction::Help, help_heading = "OPTIONS")]
+    pub help: Option<bool>,
 }
 
 // ---------------------------------------------------------------------------
