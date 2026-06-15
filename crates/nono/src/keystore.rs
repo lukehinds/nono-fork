@@ -1017,6 +1017,118 @@ fn load_single_secret(_service: &str, account: &str) -> Result<Zeroizing<String>
     )))
 }
 
+/// Store a secret in the system keyring under the given service and account.
+///
+/// Overwrites any existing value for the same `service`/`account` pair. The
+/// value is written verbatim to the OS keyring backend (macOS Keychain / Linux
+/// Secret Service). On builds without the `system-keyring` feature, returns
+/// [`NonoError::KeystoreAccess`].
+///
+/// # Security
+///
+/// The caller retains ownership of `secret` and is responsible for zeroizing it
+/// after this call returns; this function does not take ownership of the buffer.
+#[cfg(feature = "system-keyring")]
+pub fn store_secret(service: &str, account: &str, secret: &str) -> Result<()> {
+    let entry = keyring::Entry::new(service, account).map_err(|e| {
+        NonoError::KeystoreAccess(format!(
+            "Failed to access keystore for '{}': {}",
+            account, e
+        ))
+    })?;
+    entry.set_password(secret).map_err(|e| {
+        NonoError::KeystoreAccess(format!("Failed to store secret '{}': {}", account, e))
+    })?;
+    tracing::debug!("Stored secret '{}'", account);
+    Ok(())
+}
+
+/// Stub for builds without the `system-keyring` feature.
+#[cfg(not(feature = "system-keyring"))]
+pub fn store_secret(_service: &str, account: &str, _secret: &str) -> Result<()> {
+    Err(NonoError::KeystoreAccess(format!(
+        "system keyring is not available (built without system-keyring feature); \
+         cannot store '{}'.",
+        account
+    )))
+}
+
+/// Delete a secret from the system keyring.
+///
+/// Returns [`NonoError::SecretNotFound`] when no entry exists for the given
+/// `service`/`account` pair, so callers can distinguish "nothing to remove"
+/// from a backend failure. On builds without the `system-keyring` feature,
+/// returns [`NonoError::KeystoreAccess`].
+#[cfg(feature = "system-keyring")]
+pub fn delete_secret(service: &str, account: &str) -> Result<()> {
+    let entry = keyring::Entry::new(service, account).map_err(|e| {
+        NonoError::KeystoreAccess(format!(
+            "Failed to access keystore for '{}': {}",
+            account, e
+        ))
+    })?;
+    match entry.delete_credential() {
+        Ok(()) => {
+            tracing::debug!("Deleted secret '{}'", account);
+            Ok(())
+        }
+        Err(keyring::Error::NoEntry) => Err(NonoError::SecretNotFound(account.to_string())),
+        Err(e) => Err(NonoError::KeystoreAccess(format!(
+            "Failed to delete secret '{}': {}",
+            account, e
+        ))),
+    }
+}
+
+/// Stub for builds without the `system-keyring` feature.
+#[cfg(not(feature = "system-keyring"))]
+pub fn delete_secret(_service: &str, account: &str) -> Result<()> {
+    Err(NonoError::KeystoreAccess(format!(
+        "system keyring is not available (built without system-keyring feature); \
+         cannot delete '{}'.",
+        account
+    )))
+}
+
+/// Check whether a secret exists in the system keyring for the given
+/// `service`/`account` pair, without returning its value.
+///
+/// Returns `Ok(false)` when no entry exists, `Ok(true)` when one does, and an
+/// error only for backend access failures. On builds without the
+/// `system-keyring` feature, returns [`NonoError::KeystoreAccess`].
+#[cfg(feature = "system-keyring")]
+pub fn secret_exists(service: &str, account: &str) -> Result<bool> {
+    let entry = keyring::Entry::new(service, account).map_err(|e| {
+        NonoError::KeystoreAccess(format!(
+            "Failed to access keystore for '{}': {}",
+            account, e
+        ))
+    })?;
+    match entry.get_password() {
+        Ok(password) => {
+            // Drop the value immediately; we only care about existence.
+            drop(Zeroizing::new(password));
+            Ok(true)
+        }
+        Err(keyring::Error::NoEntry) => Ok(false),
+        Err(keyring::Error::Ambiguous(_)) => Ok(true),
+        Err(e) => Err(NonoError::KeystoreAccess(format!(
+            "Cannot access '{}': {}",
+            account, e
+        ))),
+    }
+}
+
+/// Stub for builds without the `system-keyring` feature.
+#[cfg(not(feature = "system-keyring"))]
+pub fn secret_exists(_service: &str, account: &str) -> Result<bool> {
+    Err(NonoError::KeystoreAccess(format!(
+        "system keyring is not available (built without system-keyring feature); \
+         cannot check '{}'.",
+        account
+    )))
+}
+
 /// Load a secret from 1Password using the `op` CLI.
 ///
 /// Runs `op read <uri>` and captures stdout. The `op` binary must be

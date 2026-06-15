@@ -16,6 +16,7 @@ mod command_display;
 mod command_runtime;
 mod completions;
 mod config;
+mod credential_cmd;
 mod credential_runtime;
 mod deprecated_policy;
 mod deprecated_schema;

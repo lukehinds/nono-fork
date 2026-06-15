@@ -211,6 +211,12 @@ Supported key formats:
 - Apple Passwords URI: `"apple-password://account/name"`
 - Environment reference: `"env://EXISTING_VAR"`
 
+> **Tip — populating the keystore.** Use `nono credential set <service>` to store a
+> secret in the system keystore without platform-specific tooling; it prompts
+> securely (no echo) and writes to the account the proxy reads. `nono credential
+> list` shows known services and whether each credential is available, and
+> `nono credential check <service>` verifies a credential loads.
+
 ### environment
 
 Controls which environment variables are passed to the sandboxed process. When `allow_vars` is set, only the listed variables (and nono-injected credentials) are passed through.
